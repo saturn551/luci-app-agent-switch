@@ -1,0 +1,1 @@
+{"admin/services/agent-switch":{"action":{"path":"agent-switch","type":"view"},"depends":{"acl":["luci-app-agent-switch"],"uci":{"agent-switch":true}},"order":91,"title":"Agent Switch"}}

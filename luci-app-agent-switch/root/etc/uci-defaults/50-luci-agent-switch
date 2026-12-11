@@ -1,0 +1,10 @@
+#!/bin/sh
+# Agent Switch first-boot defaults.
+# Deliberately minimal and safe: only ensure our own UCI config exists.
+# This script must never alter existing users, logins, keys or services.
+[ -f /etc/config/agent-switch ] || touch /etc/config/agent-switch
+# Preserve profile manifests/aside files across sysupgrade.
+touch /etc/sysupgrade.conf
+grep -qx '/etc/agent-switch/' /etc/sysupgrade.conf 2>/dev/null ||
+	echo '/etc/agent-switch/' >> /etc/sysupgrade.conf
+exit 0

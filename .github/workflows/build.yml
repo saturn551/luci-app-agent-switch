@@ -1,0 +1,50 @@
+name: Build packages
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          # apk-based OpenWrt (25.12+)
+          - sdk: openwrt/sdk:x86-64-25.12.0
+            ext: apk
+          # ipk-based OpenWrt (24.10)
+          - sdk: openwrt/sdk:x86-64-24.10.2
+            ext: ipk
+    container: ${{ matrix.sdk }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build luci-app-agent-switch
+        run: |
+          cp -r luci-app-agent-switch /builder/package/
+          cd /builder
+          ./scripts/feeds update luci >/dev/null 2>&1 || true
+          ./scripts/feeds install luci-base rpcd rpcd-mod-ucode >/dev/null 2>&1 || true
+          make defconfig >/dev/null
+          make package/luci-app-agent-switch/compile V=s
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          find bin/packages -name "luci-app-agent-switch*.${{ matrix.ext }}" \
+            -exec cp {} "$GITHUB_WORKSPACE/dist/" \;
+          ls -la "$GITHUB_WORKSPACE/dist"
+      - name: Checksums
+        run: |
+          cd dist && sha256sum * > "SHA256SUMS-${{ matrix.ext }}.txt" && cat *.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.ext }}
+          path: dist/*
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          prerelease: ${{ contains(github.ref, 'beta') }}

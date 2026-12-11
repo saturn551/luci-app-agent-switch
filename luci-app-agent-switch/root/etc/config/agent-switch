@@ -1,0 +1,33 @@
+config agent-switch 'settings'
+	option mode 'dry-run'
+	option language 'en'
+	option after_power 'restore'
+	option schedule_enabled '0'
+	option schedule_time '23:00'
+	option schedule_last ''
+
+config agent-switch 'state'
+	option master 'on'
+	option ssh 'on'
+	option panel 'on'
+	option tailscale 'on'
+	option readonly '0'
+	option grant_minutes '0'
+	option grant_deadline '0'
+	option restore_deadline '0'
+
+# Disposable test profile (phase 2). Real actions in mode=test touch
+# ONLY this user / key comment.
+# Phase 3 per-agent profiles are separate sections created by the
+# wizard: config agent '<slug>' with level/username/key_comment/
+# ssh_desired/panel_desired/grant_deadline/created_at/has_key.
+# None exist by default; do not hand-edit them without the matching
+# /etc/agent-switch/profiles/<slug>.manifest.
+# baseline_key_comments: space-separated list of authorized_keys comments
+# the owner has approved; used only for unknown-key detection.
+config agent-switch 'profile'
+	option name 'agenttest'
+	option key_comment 'agent-switch-test'
+	option panel_user 'agenttest'
+	option baseline_key_comments ''
+	option baseline_set_at ''

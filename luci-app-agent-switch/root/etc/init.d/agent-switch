@@ -1,0 +1,9 @@
+#!/bin/sh /etc/rc.common
+# Agent Switch: apply after-power behaviour at boot.
+# Boot only records state; it never modifies access paths. Real
+# per-agent profile actions happen via the panel and the cron tick.
+START=99
+
+boot() {
+	/usr/libexec/agent-switch.sh boot
+}
