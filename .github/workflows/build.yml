@@ -28,8 +28,8 @@ jobs:
           mkdir -p dist
           docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work "${{ matrix.sdk }}" sh -ec '
             cd /builder
-            ./scripts/feeds update luci
-            ./scripts/feeds install luci-base rpcd rpcd-mod-ucode
+            ./scripts/feeds update -a
+            ./scripts/feeds install luci-base rpcd rpcd-mod-ucode lua
             cp -r /work/luci-app-agent-switch feeds/luci/applications/
             mkdir -p package/feeds/luci
             ln -sfn ../../../feeds/luci/applications/luci-app-agent-switch package/feeds/luci/luci-app-agent-switch
