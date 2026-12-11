@@ -20,21 +20,22 @@ jobs:
           # ipk-based OpenWrt (24.10)
           - sdk: openwrt/sdk:x86-64-24.10.2
             ext: ipk
-    container: ${{ matrix.sdk }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build luci-app-agent-switch
+      - name: Build luci-app-agent-switch in OpenWrt SDK container
         run: |
-          cp -r luci-app-agent-switch /builder/package/
-          cd /builder
-          ./scripts/feeds update luci >/dev/null 2>&1 || true
-          ./scripts/feeds install luci-base rpcd rpcd-mod-ucode >/dev/null 2>&1 || true
-          make defconfig >/dev/null
-          make package/luci-app-agent-switch/compile V=s
-          mkdir -p "$GITHUB_WORKSPACE/dist"
-          find bin/packages -name "luci-app-agent-switch*.${{ matrix.ext }}" \
-            -exec cp {} "$GITHUB_WORKSPACE/dist/" \;
-          ls -la "$GITHUB_WORKSPACE/dist"
+          mkdir -p dist
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work "${{ matrix.sdk }}" sh -c '
+            cp -r /work/luci-app-agent-switch /builder/package/
+            cd /builder
+            ./scripts/feeds update luci >/dev/null 2>&1 || true
+            ./scripts/feeds install luci-base rpcd rpcd-mod-ucode >/dev/null 2>&1 || true
+            make defconfig >/dev/null
+            make package/luci-app-agent-switch/compile V=s
+            find bin/packages -name "luci-app-agent-switch*.${{ matrix.ext }}" \
+              -exec cp {} /work/dist/ \;
+            ls -la /work/dist
+          '
       - name: Checksums
         run: |
           cd dist && sha256sum * > "SHA256SUMS-${{ matrix.ext }}.txt" && cat *.txt
