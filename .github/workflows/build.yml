@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build luci-app-agent-switch in OpenWrt SDK container
         run: |
-          mkdir -p dist
+          mkdir -p dist && chmod 777 dist
           docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work "${{ matrix.sdk }}" sh -ec '
             cd /builder
             ./scripts/feeds update -a
