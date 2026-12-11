@@ -12,6 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           # apk-based OpenWrt (25.12+)
@@ -25,13 +26,13 @@ jobs:
       - name: Build luci-app-agent-switch in OpenWrt SDK container
         run: |
           mkdir -p dist
-          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work "${{ matrix.sdk }}" sh -c '
-            cp -r /work/luci-app-agent-switch /builder/package/
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work "${{ matrix.sdk }}" sh -ec '
             cd /builder
-            ./scripts/feeds update luci >/dev/null 2>&1 || true
-            ./scripts/feeds install luci-base rpcd rpcd-mod-ucode >/dev/null 2>&1 || true
+            ./scripts/feeds update luci
+            ./scripts/feeds install luci-base rpcd rpcd-mod-ucode
+            cp -r /work/luci-app-agent-switch feeds/luci/applications/
             make defconfig >/dev/null
-            make package/luci-app-agent-switch/compile V=s
+            make package/feeds/luci/luci-app-agent-switch/compile V=s
             find bin/packages -name "luci-app-agent-switch*.${{ matrix.ext }}" \
               -exec cp {} /work/dist/ \;
             ls -la /work/dist
