@@ -1,5 +1,7 @@
 # Agent Switch برای OpenWrt
 
+[English](README.md) | **فارسی**
+
 **دسترسی دستیار هوش مصنوعی به روترت، کاملاً در دست خودت.**
 
 Agent Switch یک پنل LuCI محلی برای OpenWrt است که به صاحب روتر اجازه

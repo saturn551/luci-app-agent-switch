@@ -1,5 +1,7 @@
 # Agent Switch for OpenWrt
 
+**English** | [فارسی](README-FA.md)
+
 **Your AI assistant's access to your router, fully in your hands.**
 
 Agent Switch is a local-first LuCI panel for OpenWrt that lets the router
