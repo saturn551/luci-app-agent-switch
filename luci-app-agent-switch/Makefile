@@ -114,3 +114,7 @@ exit 0
 endef
 
 include ../../luci.mk
+
+# luci.mk in some feed branches does not call BuildPackage itself;
+# without this the package target does not exist (CI-verified).
+$(eval $(call BuildPackage,$(PKG_NAME)))
