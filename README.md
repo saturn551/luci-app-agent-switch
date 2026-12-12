@@ -79,7 +79,7 @@ opkg install luci-app-agent-switch_*.ipk
 ```
 
 Release packages are built by GitHub Actions from this repository with
-SHA-257 checksums.
+SHA-256 checksums.
 
 ### Manual (from source)
 
@@ -99,6 +99,95 @@ Then open LuCI as root: **Services → Agent Switch**.
 The panel password of a new agent starts locked. Set it yourself over
 SSH: `passwd agent-<name>`. **Golden rule: never give an agent your root
 password.**
+
+## Connecting an agent remotely with Tailscale
+
+Agent Switch is not itself a connection service; it is the owner's
+control panel. A remote agent reaches the router through Tailscale and
+logs in with its own identity (its own SSH key and LuCI user).
+
+**Prerequisites:** an OpenWrt router with Agent Switch, a Tailscale
+account for the owner, and an agent able to run SSH (a plain chatbot
+cannot connect).
+
+1. **Owner account:** create an account at tailscale.com and enable
+   two-factor authentication (2FA). In the Tailscale console, turn on
+   manual device approval so no device joins your network without your
+   approval.
+
+2. **Install on the router** (as root):
+
+```sh
+apk add tailscale        # OpenWrt 25.12+
+opkg install tailscale   # older releases
+/etc/init.d/tailscale enable
+/etc/init.d/tailscale start
+tailscale up
+```
+
+Open the login link and approve the router device in the console. The
+router gets a `100.x.y.z` address; the agent reaches it at that address.
+
+3. **Agent device:** the agent installs Tailscale on its own system and
+   joins as a separate device — either invited into your tailnet, or
+   with its own account and the router device shared to it. Each agent
+   gets its own device so it can be cut separately. Approve a new
+   device only when you are sure it belongs to that agent.
+
+4. **Restrict with ACLs:** Tailscale's default policy lets every device
+   reach every other device. Narrow it so the agent device can reach
+   only the router's SSH (22) and LuCI (443) ports, not your whole home
+   network. Example in the Tailscale console, Access Controls:
+
+```json
+{
+  "acls": [
+    { "action": "accept", "src": ["autogroup:owner"], "dst": ["*:*"] },
+    { "action": "accept", "src": ["tag:agent"],
+      "dst": ["tag:router:22", "tag:router:443"] }
+  ]
+}
+```
+
+Tag the router device `tag:router` and the agent device `tag:agent`,
+and set the tag owners in `tagOwners`.
+
+5. **Agent public key:** the agent generates an SSH key pair on its own
+   system. The private key stays with the agent and is **never sent**;
+   it gives you only the public key. In Agent Switch, add the agent,
+   choose name, access level and temporary duration, and paste the
+   public key. Set its panel password yourself:
+   `passwd agent-<name>`.
+
+> **Golden rule:** the router root password and anyone's private key
+> are never shared. The agent gives only its public key.
+
+6. **Test:** have the agent connect over the tunnel to the router's
+   `100.x.y.z` address via SSH and LuCI. Then turn off its profile SSH
+   switch in the panel and confirm reconnect is rejected; turn it back
+   on.
+
+7. **Revoke completely:** delete the profile in the panel (its key and
+   user are removed), delete the agent device in the Tailscale console,
+   and withdraw the invitation if you sent one.
+
+## Why are the global switches dry-run?
+
+The panel's global switches (SSH Key, Panel User, Tailscale Tunnel and
+the master switch) are **dry-run/monitor** in this version: desired
+state and history are recorded, but no real access path is modified.
+The reason is the owner's own safety: if the global Tailscale switch
+were real and the owner turned it off while testing, their own remote
+tunnel would drop and they could no longer reach the router. The owner
+must never lock themselves out.
+
+**Per-agent profile actions are real:** SSH/Panel cut and restore,
+temporary grants and delete all execute for real, immediately.
+
+On the roadmap, the global switches become real with safeguards: a
+clear warning and second confirmation before cutting, a check that the
+owner has local panel access, and automatic rollback if the owner does
+not confirm within a short window.
 
 ## Security model and honest limitations
 

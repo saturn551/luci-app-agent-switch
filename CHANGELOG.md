@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Docs: Tailscale remote-connection guide (owner account, router install, per-agent device, 2FA + manual approval + narrow ACL example, public-key-only rule, test and revoke steps) and an explanation of why the global switches are dry-run in this version, in both READMEs.
+
 ## v0.1.1-beta (2026-12-12) — independent-review hardening
 - Access levels: **limited no longer writes DHCP/DNS** (read-only +
   diagnostics only); **full is documented as root-equivalent**.
