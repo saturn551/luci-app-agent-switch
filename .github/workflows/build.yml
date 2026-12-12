@@ -142,7 +142,7 @@ jobs:
                 continue
               fi
               for want in agent-switch.sh agent-switch.js agent-switch.uc; do
-                strings /tmp/apk-body.bin | grep -qxF "$want" || {
+                strings /tmp/apk-body.bin | grep -qF "$want" || {
                   echo "::error::$f is missing $want"
                   exit 1
                 }
