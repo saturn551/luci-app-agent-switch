@@ -5,24 +5,55 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# Least privilege by default; only the release job may write.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          # apk-based OpenWrt (25.12+)
-          - sdk: openwrt/sdk:x86-64-25.12.0
+          # apk-based OpenWrt (25.12+), pinned by digest
+          # (tag x86-64-25.12.0 at pin time; a moved tag cannot
+          # silently change the build image)
+          - sdk: openwrt/sdk:x86-64-25.12.0@sha256:0061d8c6bb7559a79931074ffb50fb0d71add1d26840d314397b50ebbc3bf7be
             ext: apk
-          # ipk-based OpenWrt (24.10)
-          - sdk: openwrt/sdk:x86-64-24.10.2
+          # ipk-based OpenWrt (24.10), pinned by digest
+          # (tag x86-64-24.10.2 at pin time)
+          - sdk: openwrt/sdk:x86-64-24.10.2@sha256:ad0b94ebb2bdfde3da63f6fbecdf4aa5e51c092b6befb07cc5ce73aa93d77217
             ext: ipk
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Lint shell, JSON and JavaScript
+        run: |
+          set -eu
+          for f in *.sh \
+              luci-app-agent-switch/root/etc/uci-defaults/* \
+              luci-app-agent-switch/root/etc/init.d/* \
+              luci-app-agent-switch/root/usr/libexec/*.sh; do
+            echo "sh -n $f"
+            sh -n "$f"
+          done
+          jq empty luci-app-agent-switch/root/usr/share/luci/menu.d/luci-app-agent-switch.json
+          jq empty luci-app-agent-switch/root/usr/share/rpcd/acl.d/luci-app-agent-switch.json
+          node --check luci-app-agent-switch/htdocs/luci-static/resources/view/agent-switch.js
+      - name: Check PKG_VERSION matches tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -eu
+          pkg_version="$(sed -n 's/^PKG_VERSION:=//p' luci-app-agent-switch/Makefile | head -1)"
+          tag_version="${GITHUB_REF_NAME#v}"
+          tag_version="${tag_version%%-*}"
+          echo "PKG_VERSION=$pkg_version tag=$GITHUB_REF_NAME"
+          if [ -z "$pkg_version" ] || [ "$pkg_version" != "$tag_version" ]; then
+            echo "::error::PKG_VERSION ($pkg_version) does not match tag ($GITHUB_REF_NAME)"
+            exit 1
+          fi
       - name: Build luci-app-agent-switch in OpenWrt SDK container
         run: |
           mkdir -p dist && chmod 777 dist
@@ -40,16 +71,121 @@ jobs:
               -exec cp {} /work/dist/ \;
             ls -la /work/dist
           '
+      - name: Verify package is non-empty
+        run: |
+          set -eu
+          found=0
+          for f in dist/*.${{ matrix.ext }}; do
+            test -s "$f"
+            found=1
+            ls -la "$f"
+          done
+          [ "$found" = "1" ]
+      - name: Verify package contents (core + view + ucode)
+        run: |
+          set -eu
+          for f in dist/*.${{ matrix.ext }}; do
+            echo "== $f"
+            if [ "${{ matrix.ext }}" = "ipk" ]; then
+              # ipk = tar.gz holding data.tar.gz with the payload.
+              listing="$(tar -xOzf "$f" ./data.tar.gz 2>/dev/null | tar -tzf - || true)"
+              if [ -z "$listing" ]; then
+                listing="$(tar -xOzf "$f" data.tar.gz | tar -tzf -)"
+              fi
+              printf '%s\n' "$listing"
+              for want in usr/libexec/agent-switch.sh \
+                  www/luci-static/resources/view/agent-switch.js \
+                  usr/share/rpcd/ucode/agent-switch.uc; do
+                printf '%s\n' "$listing" | grep -qF "$want" || {
+                  echo "::error::$f is missing $want"
+                  exit 1
+                }
+              done
+            else
+              # apk v3 (ADB) is not a tar: decompress the ADB body
+              # (deflate) and check the payload file names are in
+              # it. Directory and file names are stored as
+              # separate strings, so match basenames here; the
+              # ipk job above checks full paths. If a future SDK
+              # switches ADB compression to zstd and this runner
+              # cannot decompress it, warn instead of false-fail.
+              if ! python3 - "$f" > /tmp/apk-body.bin <<'PYEOF'
+          import sys, zlib
+          data = open(sys.argv[1], 'rb').read()
+          if data[:3] != b'ADB':
+              sys.exit('not an apk v3 (ADB) package')
+          comp = data[3:4]
+          if comp == b'.':
+              body = data[4:]
+          elif comp == b'd':
+              body = zlib.decompressobj(-15).decompress(data[4:])
+          elif comp == b'c':
+              method = data[4]
+              if method == 0:
+                  body = data[6:]
+              elif method == 1:
+                  body = zlib.decompressobj(-15).decompress(data[6:])
+              elif method == 2:
+                  try:
+                      from compression import zstd
+                  except ImportError:
+                      sys.exit(3)
+                  body = zstd.decompress(data[6:])
+              else:
+                  sys.exit('unknown ADB compression method')
+          else:
+              sys.exit('unknown ADB compression marker')
+          sys.stdout.buffer.write(body)
+          PYEOF
+              then
+                echo "::warning::could not decompress $f ADB body; content check skipped for apk"
+                continue
+              fi
+              for want in agent-switch.sh agent-switch.js agent-switch.uc; do
+                strings /tmp/apk-body.bin | grep -qxF "$want" || {
+                  echo "::error::$f is missing $want"
+                  exit 1
+                }
+                echo "found $want"
+              done
+            fi
+          done
       - name: Checksums
         run: |
-          cd dist && sha256sum * > "SHA256SUMS-${{ matrix.ext }}.txt" && cat *.txt
-      - uses: actions/upload-artifact@v4
+          cd dist && sha256sum *.${{ matrix.ext }} > "SHA256SUMS-${{ matrix.ext }}.txt" && cat "SHA256SUMS-${{ matrix.ext }}.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: packages-${{ matrix.ext }}
           path: dist/*
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+          if-no-files-found: error
+
+  release:
+    name: Attach packages to release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          files: dist/*
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - name: Verify release files
+        run: |
+          set -eu
+          ls -la dist
+          for f in dist/*.apk dist/*.ipk dist/SHA256SUMS-apk.txt dist/SHA256SUMS-ipk.txt; do
+            test -s "$f"
+          done
+          cd dist && sha256sum -c SHA256SUMS-apk.txt SHA256SUMS-ipk.txt
+      - name: Attach to release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            dist/*.apk
+            dist/*.ipk
+            dist/SHA256SUMS-apk.txt
+            dist/SHA256SUMS-ipk.txt
           prerelease: ${{ contains(github.ref, 'beta') }}

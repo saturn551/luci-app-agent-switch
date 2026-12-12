@@ -13,13 +13,15 @@ function shellquote(s) {
 	return `'${replace(s, "'", "'\\''")}'`;
 }
 
+// Run the core and report its exit code: a failed core call must
+// surface as an error, never as empty/partial success output.
 function run(cmd) {
 	let fd = popen(cmd + ' 2>/dev/null');
 	if (!fd)
-		return '';
+		return { out: '', rc: -1 };
 	let out = fd.read('all');
-	fd.close();
-	return out || '';
+	let rc = fd.close();
+	return { out: out || '', rc: (type(rc) == 'int' ? rc : -1) };
 }
 
 function kv(out) {
@@ -33,7 +35,28 @@ function kv(out) {
 	return o;
 }
 
+// key=value reply from the core; on a non-zero exit, keep any
+// error= the core printed, otherwise synthesise one from the code.
+function runKv(cmd) {
+	let r = run(cmd);
+	let o = kv(r.out);
+	if (r.rc != 0 && !o.error)
+		o.error = 'core-failed-' + r.rc;
+	return o;
+}
+
 const CORE = '/usr/libexec/agent-switch.sh';
+
+// One minutes rule for grant / profile_create / profile_grant:
+// an integer or numeric string from the allowed set, normalised to
+// a string; anything else (float, bool, null, out of range) is null.
+function minutesArg(v) {
+	if (type(v) == 'int')
+		v = '' + v;
+	if (type(v) != 'string')
+		return null;
+	return (v in [ '0', '1', '30', '60', '120', '480' ]) ? v : null;
+}
 
 function validSlug(s) {
 	if (type(s) != 'string')
@@ -41,7 +64,7 @@ function validSlug(s) {
 	if (!match(s, /^[a-z0-9][a-z0-9-]{1,23}$/))
 		return false;
 	if (s in [ 'muse', 'hatch', 'root', 'agenttest', 'admin',
-	           'agent-switch', 'settings', 'state', 'profile' ])
+	           'agent-switch', 'muse-switch', 'settings', 'state', 'profile' ])
 		return false;
 	return true;
 }
@@ -58,19 +81,19 @@ function validPubkey(s) {
 const methods = {
 	status: {
 		call: function(request) {
-			return kv(run(CORE + ' status'));
+			return runKv(CORE + ' status');
 		}
 	},
 
 	checklist: {
 		call: function(request) {
-			return kv(run(CORE + ' checklist'));
+			return runKv(CORE + ' checklist');
 		}
 	},
 
 	baseline: {
 		call: function(request) {
-			return kv(run(CORE + ' baseline'));
+			return runKv(CORE + ' baseline');
 		}
 	},
 
@@ -81,7 +104,7 @@ const methods = {
 			let s = request.args.state;
 			if (!(p in [ 'ssh', 'panel', 'tailscale' ]) || !(s in [ 'on', 'off' ]))
 				return { error: 'invalid arguments' };
-			return kv(run(`${CORE} set ${p} ${s}`));
+			return runKv(`${CORE} set ${p} ${s}`);
 		}
 	},
 
@@ -91,7 +114,7 @@ const methods = {
 			let s = request.args.state;
 			if (!(s in [ 'on', 'off' ]))
 				return { error: 'invalid arguments' };
-			return kv(run(`${CORE} master ${s}`));
+			return runKv(`${CORE} master ${s}`);
 		}
 	},
 
@@ -99,33 +122,33 @@ const methods = {
 		args: { key: 'key', value: 'value' },
 		call: function(request) {
 			let k = request.args.key;
+			// baseline_key_comments/fingerprints are deliberately
+			// NOT settable here: the trusted-key baseline may only
+			// be recorded by the owner pressing the baseline button.
 			if (!(k in [ 'readonly', 'language', 'after_power',
-			             'schedule_time', 'schedule_enabled',
-			             'baseline_key_comments' ]))
+			             'schedule_time', 'schedule_enabled' ]))
 				return { error: 'invalid arguments' };
 			if (type(request.args.value) != 'string' ||
 			    length(request.args.value) > 512)
 				return { error: 'invalid arguments' };
-			let out = run(CORE + ' setting ' +
+			return runKv(CORE + ' setting ' +
 				shellquote(k) + ' ' + shellquote(request.args.value));
-			return kv(out);
 		}
 	},
 
 	grant: {
 		args: { minutes: 'minutes' },
 		call: function(request) {
-			let m = '' + request.args.minutes;
-			if (!(m in [ '0', '1', '30', '60', '120', '480' ]))
-				return { error: 'invalid arguments' };
-			let out = run(`${CORE} grant ${m}`);
-			return kv(out);
+			let m = minutesArg(request.args.minutes);
+			if (m == null)
+				return { error: 'bad-value' };
+			return runKv(`${CORE} grant ${m}`);
 		}
 	},
 
 	profiles: {
 		call: function(request) {
-			return kv(run(CORE + ' profiles'));
+			return runKv(CORE + ' profiles');
 		}
 	},
 
@@ -135,12 +158,12 @@ const methods = {
 			let slug = request.args.slug;
 			let level = request.args.level;
 			let pubkey = request.args.pubkey;
-			let minutes = '' + (request.args.minutes ?? '0');
+			let minutes = minutesArg(request.args.minutes ?? '0');
 			if (!validSlug(slug))
 				return { error: 'bad-slug' };
 			if (!(level in [ 'readonly', 'limited', 'full' ]))
 				return { error: 'bad-level' };
-			if (!(minutes in [ '0', '1', '30', '60', '120', '480' ]))
+			if (minutes == null)
 				return { error: 'bad-value' };
 			// The public key is passed inline, shell-quoted, after
 			// strict regex validation. No temp file: a predictable
@@ -148,13 +171,17 @@ const methods = {
 			// have root truncate/write through it. The grant timer
 			// is set inside profile_create so creation+duration are
 			// atomic (no fail-open window if a second call failed).
+			// Trim first, then validate exactly what will be passed
+			// on: surrounding whitespace/newlines from a paste must
+			// neither reject a good key nor smuggle extra content.
+			let pk = (type(pubkey) == 'string') ? trim(pubkey) : pubkey;
 			let keyarg = '-';
-			if (pubkey != null && pubkey !== '') {
-				if (!validPubkey(pubkey))
+			if (pk != null && pk !== '') {
+				if (!validPubkey(pk))
 					return { error: 'bad-pubkey' };
-				keyarg = shellquote(trim(pubkey));
+				keyarg = shellquote(pk);
 			}
-			return kv(run(`${CORE} profile_create ${slug} ${level} ${keyarg} ${minutes}`));
+			return runKv(`${CORE} profile_create ${slug} ${level} ${keyarg} ${minutes}`);
 		}
 	},
 
@@ -168,7 +195,7 @@ const methods = {
 				return { error: 'bad-slug' };
 			if (!(p in [ 'ssh', 'panel' ]) || !(s in [ 'on', 'off' ]))
 				return { error: 'invalid arguments' };
-			return kv(run(`${CORE} profile_set ${slug} ${p} ${s}`));
+			return runKv(`${CORE} profile_set ${slug} ${p} ${s}`);
 		}
 	},
 
@@ -176,12 +203,12 @@ const methods = {
 		args: { slug: 'slug', minutes: 'minutes' },
 		call: function(request) {
 			let slug = request.args.slug;
-			let m = '' + request.args.minutes;
+			let m = minutesArg(request.args.minutes);
 			if (!validSlug(slug))
 				return { error: 'bad-slug' };
-			if (!(m in [ '0', '1', '30', '60', '120', '480' ]))
+			if (m == null)
 				return { error: 'bad-value' };
-			return kv(run(`${CORE} profile_grant ${slug} ${m}`));
+			return runKv(`${CORE} profile_grant ${slug} ${m}`);
 		}
 	},
 
@@ -191,13 +218,16 @@ const methods = {
 			let slug = request.args.slug;
 			if (!validSlug(slug))
 				return { error: 'bad-slug' };
-			return kv(run(`${CORE} profile_delete ${slug}`));
+			return runKv(`${CORE} profile_delete ${slug}`);
 		}
 	},
 
 	history: {
 		call: function(request) {
-			let out = trim(run(CORE + ' history'));
+			let r = run(CORE + ' history');
+			if (r.rc != 0)
+				return { error: 'core-failed-' + r.rc, lines: [] };
+			let out = trim(r.out);
 			return { lines: filter(split(out, '\n'), function(l) { return length(trim(l)) > 0; }) };
 		}
 	}

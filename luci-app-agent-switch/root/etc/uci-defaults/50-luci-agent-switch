@@ -1,10 +1,43 @@
 #!/bin/sh
-# Agent Switch first-boot defaults.
-# Deliberately minimal and safe: only ensure our own UCI config exists.
-# This script must never alter existing users, logins, keys or services.
+# Agent Switch first-boot / install defaults.
+# Idempotent: safe to run on every install, upgrade and first boot.
+# This script must never alter existing users, logins or keys; it
+# only ensures our own config, state directories, cron tick and
+# boot service exist with safe permissions.
 [ -f /etc/config/agent-switch ] || touch /etc/config/agent-switch
+chmod 600 /etc/config/agent-switch
+
+# State directories hold profile manifests and set-aside key/login
+# material: root-only.
+mkdir -p /etc/agent-switch/profiles
+chmod 700 /etc/agent-switch /etc/agent-switch/profiles
+
 # Preserve profile manifests/aside files across sysupgrade.
 touch /etc/sysupgrade.conf
 grep -qx '/etc/agent-switch/' /etc/sysupgrade.conf 2>/dev/null ||
 	echo '/etc/agent-switch/' >> /etc/sysupgrade.conf
+
+# Cron tick: expires temporary grants and applies the schedule.
+# Add exactly once; never duplicate, never touch other lines.
+mkdir -p /etc/crontabs
+touch /etc/crontabs/root
+if ! grep -qxF '* * * * * /usr/libexec/agent-switch.sh tick' /etc/crontabs/root; then
+	echo '* * * * * /usr/libexec/agent-switch.sh tick' >> /etc/crontabs/root
+	/etc/init.d/cron restart 2>/dev/null || true
+fi
+
+# Boot service: records/applies after-power behaviour at boot.
+/etc/init.d/agent-switch enable 2>/dev/null || true
+
+# Pick up the new rpcd ACL group and ucode backend now, instead
+# of leaving the panel dead until the next reboot. Restart (not
+# just reload) so the ucode plugin itself is re-read; fall back
+# to reload if restart is unavailable. Best-effort: at first boot
+# rpcd may not be running yet, and it will load everything when
+# it starts.
+if [ -x /etc/init.d/rpcd ]; then
+	/etc/init.d/rpcd restart 2>/dev/null ||
+		/etc/init.d/rpcd reload 2>/dev/null || true
+fi
+
 exit 0

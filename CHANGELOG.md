@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.1.1-beta (2026-12-12) — independent-review hardening
+- Access levels: **limited no longer writes DHCP/DNS** (read-only +
+  diagnostics only); **full is documented as root-equivalent**.
+- Duplicate SSH key bodies are refused; key removal matches body+comment.
+- Package install now registers the per-minute tick cron, creates
+  state dirs (700) and config (600), enables the service; package
+  removal deletes profiles and its cron line (not on upgrade).
+- Master switch now cuts/restores all real agent profiles too; the
+  banner counts profiles instead of claiming a simulated full cut.
+- Fail-closed grant expiry, native lock, checklist coverage (named
+  firewall sections, `src='*'`, key options in fingerprint,
+  PasswordAuth `0`, HTTPS redirect), targeted session destroy,
+  UI error/busy handling, and CI release-job separation with pinned
+  actions, version/tag check and lint.
 ## v0.1.0-beta (2026-12-11) — first public release
 - First public beta: per-agent profiles with real SSH/Panel cut and
   restore, temporary grants that stay cut after expiry, immediate
@@ -50,7 +64,7 @@
 - Live attack tests passed on the real router (25 malicious
   inputs rejected, HTTP/rpcd session denial for the profile user,
   comment-spoof detection, grant expiry and manual cut stay cut,
-  clean delete). See ../SECURITY-REVIEW-FA.md.
+  clean delete). See docs/SECURITY-REVIEW-FA.md.
 
 ## Phase 3 (2026-12-11) — per-agent profile wizard
 - Agents section in the panel (bilingual EN/FA): profile cards with

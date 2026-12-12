@@ -48,46 +48,62 @@ done
 
 echo "Installing files..."
 mkdir -p /etc/agent-switch /etc/agent-switch/profiles \
+	/etc/config /etc/init.d /usr/libexec \
 	/usr/share/luci/menu.d \
 	/usr/share/rpcd/acl.d \
 	/usr/share/rpcd/ucode \
 	/www/luci-static/resources/view
 
+# Install one file atomically: copy to a temp file in the SAME
+# directory, set its mode there, then rename over the target.
+# A crash/power cut mid-copy can never leave a truncated core,
+# view or ACL in place, and rename replaces a planted symlink
+# itself instead of writing through it.
+install_file() { # src dest mode
+	tmp="$(mktemp "$(dirname "$2")/.agent-switch.XXXXXX")" || return 1
+	if ! cp "$1" "$tmp" || ! chmod "$3" "$tmp" || ! mv "$tmp" "$2"; then
+		rm -f "$tmp"
+		echo "Refusing: could not install $2" >&2
+		return 1
+	fi
+}
+
 # Preserve an existing config; only install defaults if absent.
 if [ ! -f /etc/config/agent-switch ]; then
-	cp "$SRC/root/etc/config/agent-switch" /etc/config/agent-switch
-	chmod 600 /etc/config/agent-switch
+	install_file "$SRC/root/etc/config/agent-switch" \
+		/etc/config/agent-switch 600
 fi
-cp "$SRC/root/etc/init.d/agent-switch" /etc/init.d/agent-switch
-cp "$SRC/root/usr/libexec/agent-switch.sh" /usr/libexec/agent-switch.sh
-cp "$SRC/root/usr/share/luci/menu.d/luci-app-agent-switch.json" \
-	/usr/share/luci/menu.d/luci-app-agent-switch.json
-cp "$SRC/root/usr/share/rpcd/acl.d/luci-app-agent-switch.json" \
-	/usr/share/rpcd/acl.d/luci-app-agent-switch.json
-cp "$SRC/root/usr/share/rpcd/ucode/agent-switch.uc" \
-	/usr/share/rpcd/ucode/agent-switch.uc
-cp "$SRC/htdocs/luci-static/resources/view/agent-switch.js" \
-	/www/luci-static/resources/view/agent-switch.js
+install_file "$SRC/root/etc/init.d/agent-switch" \
+	/etc/init.d/agent-switch 755
+install_file "$SRC/root/usr/libexec/agent-switch.sh" \
+	/usr/libexec/agent-switch.sh 755
+install_file "$SRC/root/usr/share/luci/menu.d/luci-app-agent-switch.json" \
+	/usr/share/luci/menu.d/luci-app-agent-switch.json 644
+install_file "$SRC/root/usr/share/rpcd/acl.d/luci-app-agent-switch.json" \
+	/usr/share/rpcd/acl.d/luci-app-agent-switch.json 644
+install_file "$SRC/root/usr/share/rpcd/ucode/agent-switch.uc" \
+	/usr/share/rpcd/ucode/agent-switch.uc 644
+install_file "$SRC/htdocs/luci-static/resources/view/agent-switch.js" \
+	/www/luci-static/resources/view/agent-switch.js 644
 
 chmod 700 /etc/agent-switch /etc/agent-switch/profiles
-chmod 755 /etc/init.d/agent-switch /usr/libexec/agent-switch.sh
-chmod 644 /usr/share/rpcd/ucode/agent-switch.uc
 # Keep manifests/aside files across sysupgrade, or profiles would
 # survive in UCI while their manifests vanish (revocation recovery
 # exists in the core, but keeping the files is the clean path).
 touch /etc/sysupgrade.conf
 grep -qx '/etc/agent-switch/' /etc/sysupgrade.conf 2>/dev/null ||
 	echo '/etc/agent-switch/' >> /etc/sysupgrade.conf
-# LuCI static view + menu/ACL JSON must be world-readable or uhttpd
-# returns 403 loading the view (found live 2026-12-11).
-chmod 644 /www/luci-static/resources/view/agent-switch.js \
-	/usr/share/luci/menu.d/luci-app-agent-switch.json \
-	/usr/share/rpcd/acl.d/luci-app-agent-switch.json
+# (LuCI static view + menu/ACL JSON are installed 644 above:
+# world-readable or uhttpd returns 403 loading the view, found
+# live 2026-12-11.)
 /etc/init.d/agent-switch enable
 
 # Cron tick (idempotent): expires temporary grants, dry-run safe.
+# Exact whole-line match: a comment or a different schedule
+# mentioning the core must not suppress our tick line.
+mkdir -p /etc/crontabs
 touch /etc/crontabs/root
-if ! grep -q 'agent-switch.sh tick' /etc/crontabs/root; then
+if ! grep -qxF '* * * * * /usr/libexec/agent-switch.sh tick' /etc/crontabs/root; then
 	echo '* * * * * /usr/libexec/agent-switch.sh tick' >> /etc/crontabs/root
 fi
 /etc/init.d/cron restart 2>/dev/null || true
@@ -96,7 +112,7 @@ fi
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache 2>/dev/null || true
 
 echo ""
-echo "Agent Switch installed (master switches dry-run; agent profiles are real)."
+echo "Agent Switch installed (main switches dry-run, Tailscale simulated; agent profiles are real and the master switch cuts them)."
 echo "Open LuCI as root: Services -> Agent Switch"
 echo ""
 echo "Rollback: run uninstall.sh from this folder, or restore from:"

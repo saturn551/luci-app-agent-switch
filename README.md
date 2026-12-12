@@ -13,7 +13,7 @@ no subscription. The panel runs on the router and is root-only.
 Bilingual English/Persian inside the panel (Persian is RTL); OpenWrt's own
 language is not changed.
 
-> **Status: v0.1.0-beta.** Built and live-tested on a real router,
+> **Status: v0.1.1-beta.** Built and live-tested on a real router,
 > including an internal adversarial security review and live attack tests
 > (see [docs/SECURITY-REVIEW-FA.md](docs/SECURITY-REVIEW-FA.md)).
 > Independent external review is invited — see [SECURITY.md](SECURITY.md).
@@ -46,10 +46,11 @@ Agent Switch applies the "just in time, just enough" principle:
   and immediate; temporary-grant chips; delete with confirm that removes
   exactly what the profile created.
 - **Access levels (LuCI only)** — read-only: status views, no write;
-  limited: + DHCP/DNS and diagnostics; full: + network/wireless/firewall
-  configuration. No level ever gets the Agent Switch panel itself, SSH
+  limited: + diagnostics only, no configuration write;
+  full: + network/wireless/firewall configuration — **root-equivalent**
+  (UCI write on network/firewall can lead to code execution as root). No level ever gets the Agent Switch panel itself, SSH
   keys, cron, package installation, flashing or the root password.
-- **Security checklist (5 checks)** — root password set, SSH password
+- **Security checklist (7 checks)** — root password set, SSH password
   login off, unknown SSH keys vs fingerprint baseline, LuCI HTTPS,
   WAN exposure (stock OpenWrt allow rules are not counted as open ports;
   non-standard WAN ACCEPT rules, port forwards and an accepting WAN zone
@@ -78,7 +79,7 @@ opkg install luci-app-agent-switch_*.ipk
 ```
 
 Release packages are built by GitHub Actions from this repository with
-SHA-256 checksums.
+SHA-257 checksums.
 
 ### Manual (from source)
 

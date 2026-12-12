@@ -92,9 +92,12 @@ Levels map to fixed LuCI ACL subgroup allowlists (verified on
 OpenWrt 25.12, where broad `luci-mod-status/-network/-system`
 groups do not exist and several system subgroups — ssh, cron,
 init, flash, config — are root-equivalent): readonly = status
-views only, no write list; limited = + DHCP/DNS settings and
-diagnostics; full = + network-config (interfaces/wireless/
-firewall UCI, ifup/ifdown/wifi). Profiles never receive
+views only, no write list; limited = status views + diagnostics only, **no UCI write at
+all** (DHCP/DNS write was removed in v0.1.1-beta: writing `dhcp`
+can set `dhcpscript` and reach root code execution, and rpcd ACLs
+cannot exclude single options); full = + network-config
+(interfaces/wireless/firewall UCI, ifup/ifdown/wifi) and is
+**root-equivalent** — treat a full profile like root. Profiles never receive
 `luci-app-agent-switch`, other access-control panels, SSH-key, cron,
 package-manager, attended-sysupgrade, flash or root-password
 access, and a restored login backup is filtered through the same
@@ -118,7 +121,7 @@ key holders reconnect immediately). Residual risks: LuCI may be HTTP on the LAN 
 choice — strong root password assumed); the global schedule,
 after-power behaviour and Tailscale toggle are still simulated
 (dry-run), only per-profile actions and grants are real. Internal
-review 2026-12-11: see `../SECURITY-REVIEW-FA.md`. An independent
+review 2026-12-11: see `docs/SECURITY-REVIEW-FA.md` in the repository. An independent
 external review is recommended before public release.
 
 **SSH key = root terminal, regardless of level.** The level limits
@@ -128,3 +131,13 @@ owner runs `passwd agent-<slug>`. Golden rule: never give an agent
 the root password. A manual cut stays cut; only grant expiry cuts
 automatically, and it also stays cut. This remains a control and
 visibility tool, not containment of an already-root agent.
+
+Reserved profile names (`muse`, `hatch`, `muse-switch`, `root`,
+`admin`, …) are owner-protection defaults: they stop a profile from
+shadowing the owner's own agent identity or access-control panels.
+They are not credentials and grant nothing by themselves.
+
+Grant deadlines use the router wall clock; a large NTP step can
+shift expiry. Read-only/limited profiles can still see status
+information (hostnames, MACs, logs) and limited diagnostics can
+probe the LAN — grant them only to agents you trust with that.
