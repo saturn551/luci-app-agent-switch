@@ -4,6 +4,8 @@
 
 **Your AI assistant's access to your router, fully in your hands.**
 
+![Agent Switch LuCI panel](docs/screenshots/agent-switch.png)
+
 Agent Switch is a local-first LuCI panel for OpenWrt that lets the router
 owner see and control how AI assistants reach the router. Each agent gets
 its own profile — its own LuCI user, access level, optional SSH key and
